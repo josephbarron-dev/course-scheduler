@@ -31,7 +31,7 @@ export default [
     },
   },
   {
-    files: ['server/**/*.js'],
+    files: ['server/**/*.js', 'auth-server/**/*.js'],
     languageOptions: {
       globals: globals.node,
       sourceType: 'commonjs',
