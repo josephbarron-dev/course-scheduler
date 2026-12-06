@@ -1,97 +1,391 @@
-### Aurora CS Course Scheduler API tests (WebStorm HTTP Client)
-### Reset the database first: run sql/schema.sql then sql/seed.sql
+### Aurora CS Course Scheduler: auth and API tests (WebStorm HTTP Client)
+###
+### Before running:
+###   auth-server on port 3001 and server on port 3002 must be running.
+###   Reset the database: schema.sql, seed.sql, migration.sql, then run node util/seed.js in auth-server/.
+### Run the requests top to bottom. The login requests save the tokens that the later requests use.
+### Requests 1 to 10 are the ten required cases. The ones after that are extra checks.
 
-@baseUrl = http://localhost:3000/api
+@authUrl = http://localhost:3001
+@baseUrl = http://localhost:3002/api
 
-### ---------- COURSES ----------
+### ================= THE 10 REQUIRED CASES =================
 
-### GET all courses (200)
-GET {{baseUrl}}/courses
+### 1. Register a new user (expect 201). The name is random so this can be run again and again
+POST {{authUrl}}/register
+Content-Type: application/json
 
-### GET one course (200)
-GET {{baseUrl}}/courses/10
+{ "userName": "user-{{$uuid}}", "password": "password123" }
 
-### ERROR: GET a course that does not exist (404)
-GET {{baseUrl}}/courses/999
+> {%
+    client.test("status is 201", function () {
+        client.assert(response.status === 201, "expected 201, got " + response.status)
+    })
+%}
 
-### POST a new course with prerequisites (201, new id 11 on fresh seed)
+### 2. Log in as student1 and get a token (expect 200). The token is saved for the requests below
+POST {{authUrl}}/login
+Content-Type: application/json
+
+{ "userName": "student1", "password": "password123" }
+
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+    client.assert(typeof response.body.accessToken === "string", "no accessToken in the response")
+    client.global.set("token", response.body.accessToken)
+%}
+
+### 3. GET completions with NO token (expect 401)
+GET {{baseUrl}}/completions
+
+> {%
+    client.test("status is 401", function () {
+        client.assert(response.status === 401, "expected 401, got " + response.status)
+    })
+%}
+
+### 4. GET completions with a valid token (expect 200)
+GET {{baseUrl}}/completions
+Authorization: Bearer {{token}}
+
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+    client.test("body is an array", function () {
+        client.assert(Array.isArray(response.body), "expected an array")
+    })
+%}
+
+### 5. PUT completions with NO token (expect 401)
+PUT {{baseUrl}}/completions
+Content-Type: application/json
+
+[1, 2]
+
+> {%
+    client.test("status is 401", function () {
+        client.assert(response.status === 401, "expected 401, got " + response.status)
+    })
+%}
+
+### 6. PUT completions with a valid token (expect 200, saved list comes back)
+PUT {{baseUrl}}/completions
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+[1, 2]
+
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+    client.test("saved list is [1,2]", function () {
+        client.assert(JSON.stringify(response.body) === "[1,2]", "got " + JSON.stringify(response.body))
+    })
+%}
+
+### 7. POST a course with NO token (expect 401)
 POST {{baseUrl}}/courses
 Content-Type: application/json
 
 { "number": "CSC4600", "title": "Cloud Computing", "credits": 3,
   "description": "Test course", "prerequisites": [5, 9] }
 
-### ERROR: POST missing title and credits (400)
+> {%
+    client.test("status is 401", function () {
+        client.assert(response.status === 401, "expected 401, got " + response.status)
+    })
+%}
+
+### 8. POST a course with a valid token (expect 201). The new id is saved for the delete requests
 POST {{baseUrl}}/courses
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
-{ "number": "CSC4700", "description": "Missing required fields" }
+{ "number": "CSC4600", "title": "Cloud Computing", "credits": 3,
+  "description": "Test course", "prerequisites": [5, 9] }
 
-### ERROR: POST with a prerequisite that does not exist (400)
-POST {{baseUrl}}/courses
+> {%
+    client.test("status is 201", function () {
+        client.assert(response.status === 201, "expected 201, got " + response.status)
+    })
+    client.global.set("newCourseId", response.body.id)
+%}
+
+### 9. DELETE a course with NO token (expect 401)
+DELETE {{baseUrl}}/courses/{{newCourseId}}
+
+> {%
+    client.test("status is 401", function () {
+        client.assert(response.status === 401, "expected 401, got " + response.status)
+    })
+%}
+
+### 10. DELETE a course with a valid token (expect 200)
+DELETE {{baseUrl}}/courses/{{newCourseId}}
+Authorization: Bearer {{token}}
+
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+%}
+
+### ================= EXTRA CHECKS =================
+
+### ----- auth server errors -----
+
+### Register a name that is already taken (expect 409)
+POST {{authUrl}}/register
 Content-Type: application/json
 
-{ "number": "CSC4700", "title": "Bad Prereq", "credits": 3, "prerequisites": [999] }
+{ "userName": "student1", "password": "password123" }
 
-### PUT update CSC3700 to require CSC2200 and CSC3250 (200)
-PUT {{baseUrl}}/courses/7
+> {%
+    client.test("status is 409", function () {
+        client.assert(response.status === 409, "expected 409, got " + response.status)
+    })
+%}
+
+### Register with the password missing (expect 400)
+POST {{authUrl}}/register
 Content-Type: application/json
 
-{ "number": "CSC3700", "title": "Advanced Web Application Development", "credits": 3,
-  "description": "React, Node/Express, MySQL, JWT authentication.", "prerequisites": [3, 5] }
+{ "userName": "someone" }
 
-### ERROR: PUT missing number (400)
-PUT {{baseUrl}}/courses/7
+> {%
+    client.test("status is 400", function () {
+        client.assert(response.status === 400, "expected 400, got " + response.status)
+    })
+%}
+
+### Log in with the wrong password (expect 401)
+POST {{authUrl}}/login
 Content-Type: application/json
 
-{ "title": "No Number", "credits": 3 }
+{ "userName": "student1", "password": "wrong" }
 
-### ERROR: PUT a course that does not exist (404)
-PUT {{baseUrl}}/courses/999
+> {%
+    client.test("status is 401", function () {
+        client.assert(response.status === 401, "expected 401, got " + response.status)
+    })
+%}
+
+### Log in as a user that does not exist (expect 401)
+POST {{authUrl}}/login
 Content-Type: application/json
 
-{ "number": "CSC9999", "title": "Ghost", "credits": 3, "prerequisites": [] }
+{ "userName": "nobody", "password": "password123" }
 
-### DELETE the course created above (200 + deleted course)
-DELETE {{baseUrl}}/courses/11
+> {%
+    client.test("status is 401", function () {
+        client.assert(response.status === 401, "expected 401, got " + response.status)
+    })
+%}
 
-### ERROR: DELETE a course that does not exist (404)
-DELETE {{baseUrl}}/courses/999
+### ----- token checks on the course API -----
 
-### ---------- COMPLETIONS ----------
-
-### GET completions (200) -> [1, 3] on fresh seed
+### GET completions with a fake token (expect 403)
 GET {{baseUrl}}/completions
+Authorization: Bearer not.a.real.token
 
-### PUT a valid completion list (200) -> [1, 2, 3]
-PUT {{baseUrl}}/completions
+> {%
+    client.test("status is 403", function () {
+        client.assert(response.status === 403, "expected 403, got " + response.status)
+    })
+%}
+
+### GET all courses with NO token: this route is open (expect 200)
+GET {{baseUrl}}/courses
+
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+%}
+
+### GET one course with NO token: also open (expect 200)
+GET {{baseUrl}}/courses/3
+
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+%}
+
+### ----- two students, two separate histories -----
+
+### Log in as student2 and save a second token (expect 200)
+POST {{authUrl}}/login
 Content-Type: application/json
 
-[1, 3, 2]
+{ "userName": "student2", "password": "password123" }
 
-### PUT an empty list clears all completions (200) -> []
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+    client.global.set("token2", response.body.accessToken)
+%}
+
+### student2 saves a different list (expect 200)
 PUT {{baseUrl}}/completions
+Authorization: Bearer {{token2}}
 Content-Type: application/json
 
-[]
+[1, 3]
 
-### ERROR: PUT breaks a prerequisite - CSC4990 with nothing else (400, nothing saved)
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+    client.test("student2 list is [1,3]", function () {
+        client.assert(JSON.stringify(response.body) === "[1,3]", "got " + JSON.stringify(response.body))
+    })
+%}
+
+### student1 still has only their own list, [1,2] (expect 200)
+GET {{baseUrl}}/completions
+Authorization: Bearer {{token}}
+
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+    client.test("student1 list is still [1,2]", function () {
+        client.assert(JSON.stringify(response.body) === "[1,2]", "got " + JSON.stringify(response.body))
+    })
+%}
+
+### ----- prerequisites are still enforced on the server -----
+
+### PUT CSC4990 with its prerequisites missing (expect 400, nothing saved)
 PUT {{baseUrl}}/completions
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 [10]
 
-### ERROR: PUT CSC2150 without CSC1700 (400, nothing saved)
-PUT {{baseUrl}}/completions
-Content-Type: application/json
+> {%
+    client.test("status is 400", function () {
+        client.assert(response.status === 400, "expected 400, got " + response.status)
+    })
+%}
 
-[2]
-
-### ERROR: PUT body is not an array (400)
-PUT {{baseUrl}}/completions
-Content-Type: application/json
-
-{ "completed": [1] }
-
-### Confirm the rejected PUTs saved nothing
+### student1 list did not change (expect [1,2])
 GET {{baseUrl}}/completions
+Authorization: Bearer {{token}}
+
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+    client.test("still [1,2]", function () {
+        client.assert(JSON.stringify(response.body) === "[1,2]", "got " + JSON.stringify(response.body))
+    })
+%}
+
+### ----- course errors from M2, now with a token -----
+
+### GET a course that does not exist (expect 404)
+GET {{baseUrl}}/courses/999
+
+> {%
+    client.test("status is 404", function () {
+        client.assert(response.status === 404, "expected 404, got " + response.status)
+    })
+%}
+
+### POST a course with no title or credits (expect 400)
+POST {{baseUrl}}/courses
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "number": "CSC4700" }
+
+> {%
+    client.test("status is 400", function () {
+        client.assert(response.status === 400, "expected 400, got " + response.status)
+    })
+%}
+
+### PUT a course that does not exist (expect 404)
+PUT {{baseUrl}}/courses/999
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "number": "CSC9999", "title": "Ghost", "credits": 3, "prerequisites": [] }
+
+> {%
+    client.test("status is 404", function () {
+        client.assert(response.status === 404, "expected 404, got " + response.status)
+    })
+%}
+
+### DELETE a course that does not exist (expect 404)
+DELETE {{baseUrl}}/courses/999
+Authorization: Bearer {{token}}
+
+> {%
+    client.test("status is 404", function () {
+        client.assert(response.status === 404, "expected 404, got " + response.status)
+    })
+%}
+
+### Create a temporary course to try PUT on (expect 201)
+POST {{baseUrl}}/courses
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "number": "CSC4600", "title": "Cloud Computing", "credits": 3,
+  "description": "Test course", "prerequisites": [5, 9] }
+
+> {%
+    client.test("status is 201", function () {
+        client.assert(response.status === 201, "expected 201, got " + response.status)
+    })
+    client.global.set("tmpId", response.body.id)
+%}
+
+### PUT that course with NO token (expect 401)
+PUT {{baseUrl}}/courses/{{tmpId}}
+Content-Type: application/json
+
+{ "number": "CSC4600", "title": "Cloud Computing", "credits": 3,
+  "description": "Test course", "prerequisites": [5, 9] }
+
+> {%
+    client.test("status is 401", function () {
+        client.assert(response.status === 401, "expected 401, got " + response.status)
+    })
+%}
+
+### PUT that course with a valid token (expect 200)
+PUT {{baseUrl}}/courses/{{tmpId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "number": "CSC4600", "title": "Cloud Computing II", "credits": 4,
+  "description": "Changed", "prerequisites": [5] }
+
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+    client.test("prerequisites were replaced", function () {
+        client.assert(JSON.stringify(response.body.prerequisites) === "[5]", "got " + JSON.stringify(response.body.prerequisites))
+    })
+%}
+
+### Clean up the temporary course (expect 200)
+DELETE {{baseUrl}}/courses/{{tmpId}}
+Authorization: Bearer {{token}}
+
+> {%
+    client.test("status is 200", function () {
+        client.assert(response.status === 200, "expected 200, got " + response.status)
+    })
+%}
