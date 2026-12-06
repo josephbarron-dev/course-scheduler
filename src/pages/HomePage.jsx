@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import useFetch from '../hooks/useFetch'
 import CourseList from '../components/CourseList'
 import ProgressSummary from '../components/ProgressSummary'
+import { getToken, clearToken } from '../utils/token'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL
 
@@ -10,17 +12,27 @@ const isAvailable = (course, completed) =>
   course.prerequisites.every((prereqId) => completed.includes(prereqId))
 
 const HomePage = () => {
-  // Feature: Fetch courses and saved completions from the Express API with useFetch
+  // Courses are open to everyone. Completions need the token, which useFetch sends.
   const { data: courses, isPending, error } = useFetch(`${API_BASE_URL}/api/courses`)
   const {
     data: savedCompletions,
     isPending: completionsPending,
     error: completionsError,
+    authFailed,
   } = useFetch(`${API_BASE_URL}/api/completions`)
+  const navigate = useNavigate()
   const [completed, setCompleted] = useState([])
   const [filter, setFilter] = useState('all')
   const [saveMessage, setSaveMessage] = useState(null) // { type: 'success' | 'danger', text }
   const [isSaving, setIsSaving] = useState(false)
+
+  // The server turned our token down (expired, or the user is gone): back to the login page
+  useEffect(() => {
+    if (authFailed) {
+      clearToken()
+      navigate('/login', { replace: true, state: { expired: true } })
+    }
+  }, [authFailed, navigate])
 
   // When the fetch finishes, copy the server's list into editable state
   useEffect(() => {
@@ -64,17 +76,25 @@ const HomePage = () => {
     setSaveMessage(null)
   }
 
-  // Feature: Save completions to the database with PUT /api/completions
+  // Save the completed list for the logged in student with PUT /api/completions
   const handleSave = async () => {
     setIsSaving(true)
     setSaveMessage(null)
     try {
       const res = await fetch(`${API_BASE_URL}/api/completions`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${getToken()}`,
+        },
         body: JSON.stringify(completed),
       })
       const body = await res.json().catch(() => null)
+      if (res.status === 401 || res.status === 403) {
+        clearToken()
+        navigate('/login', { replace: true, state: { expired: true } })
+        return
+      }
       if (!res.ok) {
         // A 400 carries the server's own error message
         throw new Error(body?.error || `Save failed (HTTP ${res.status})`)
