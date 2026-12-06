@@ -2,6 +2,7 @@ const express = require('express')
 const pool = require('../util/database')
 const { getCoursesWithPrereqs } = require('../util/courseData')
 const validateCourse = require('../util/validateCourse')
+const authenticateToken = require('../util/authenticateToken')
 
 const router = express.Router()
 
@@ -47,8 +48,8 @@ router.get('/courses/:id', async (req, res) => {
     }
 })
 
-// POST /api/courses
-router.post('/courses', async (req, res) => {
+// POST /api/courses (needs a token)
+router.post('/courses', authenticateToken, async (req, res) => {
     const error = validateCourse(req.body)
     if (error) return res.status(400).json({ error })
 
@@ -75,8 +76,8 @@ router.post('/courses', async (req, res) => {
     }
 })
 
-// PUT /api/courses/:id
-router.put('/courses/:id', async (req, res) => {
+// PUT /api/courses/:id (needs a token)
+router.put('/courses/:id', authenticateToken, async (req, res) => {
     const error = validateCourse(req.body)
     if (error) return res.status(400).json({ error })
 
@@ -109,8 +110,8 @@ router.put('/courses/:id', async (req, res) => {
     }
 })
 
-// DELETE /api/courses/:id
-router.delete('/courses/:id', async (req, res) => {
+// DELETE /api/courses/:id (needs a token)
+router.delete('/courses/:id', authenticateToken, async (req, res) => {
     try {
         const course = await getCoursesWithPrereqs(pool, req.params.id)
         if (!course) return res.status(404).json({ error: 'Course not found' })

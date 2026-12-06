@@ -1,8 +1,7 @@
 const express = require('express')
 const pool = require('../util/database')
 const { getCoursesWithPrereqs, replaceCompletions } = require('../util/courseData')
-
-const USER_ID = 1 // M3: replaced by the logged-in user's id
+const authenticateToken = require('../util/authenticateToken')
 
 const router = express.Router()
 
@@ -14,25 +13,27 @@ const isValidCompletionSet = (courses, completed) => {
     })
 }
 
-async function getCompletedIds() {
+async function getCompletedIds(userId) {
     const [rows] = await pool.query(
         'SELECT course_id FROM completions WHERE user_id = ? ORDER BY course_id',
-        [USER_ID]
+        [userId]
     )
     return rows.map(r => r.course_id)
 }
 
-// GET /api/completions
-router.get('/completions', async (req, res) => {
+// GET /api/completions  (the logged in student's own list)
+router.get('/completions', authenticateToken, async (req, res) => {
+    const userId = req.user.id
     try {
-        res.json(await getCompletedIds())
+        res.json(await getCompletedIds(userId))
     } catch (err) {
         res.status(500).json({ error: err.message })
     }
 })
 
 // PUT /api/completions
-router.put('/completions', async (req, res) => {
+router.put('/completions', authenticateToken, async (req, res) => {
+    const userId = req.user.id
     const completed = req.body
     if (!Array.isArray(completed) || !completed.every(Number.isInteger)) {
         return res.status(400).json({ error: 'Body must be an array of course ids' })
@@ -48,9 +49,13 @@ router.put('/completions', async (req, res) => {
             })
         }
 
-        await replaceCompletions(pool, USER_ID, uniqueIds)
-        res.json(await getCompletedIds())
+        await replaceCompletions(pool, userId, uniqueIds)
+        res.json(await getCompletedIds(userId))
     } catch (err) {
+        // A token for a user that was deleted (the users table got re-seeded)
+        if (err.code === 'ER_NO_REFERENCED_ROW_2') {
+            return res.status(401).json({ error: 'That user no longer exists, please log in again' })
+        }
         res.status(500).json({ error: err.message })
     }
 })
