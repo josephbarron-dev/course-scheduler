@@ -1,56 +1,97 @@
 # Aurora CS Course Scheduler
 
-CSC3700 Milestone 2 (v2.0.0). React front end with a Node/Express API and MySQL database.
-Tracks completed CS courses and shows which courses are Completed, Available, or Locked.
+CSC3700 Final Milestone (version 3.0.0), branch `milestone3`.
 
-Requires Node.js 18+ and access to a MySQL database.
+A React app that shows the Aurora CS course catalog. Students register or log in, mark the courses
+they have finished, and see which courses are Completed, Available, or Locked. Each student only sees
+their own history.
 
-## How to Run
+Three programs run at the same time:
 
-Run the server and the client in two separate terminals.
+- `auth-server/` handles register and login and hands out JWT tokens (port 3001)
+- `server/` is the course API. It checks the token on protected routes (port 3002)
+- the React app in the project root (port 5173)
 
-### 1. Server
+You need Node.js 18 or newer and a MySQL database you can connect to.
+
+## 1. Create the .env files
+
+There are three. Each folder has a `.env.example` to copy.
+
+```bash
+cp auth-server/.env.example auth-server/.env
+cp server/.env.example server/.env
+cp .env.example .env
+```
+
+Make a secret once and paste the same value into both `ACCESS_TOKEN_SECRET` lines
+(`auth-server/.env` and `server/.env`):
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Then fill in your database host, user, password and name in `auth-server/.env` and `server/.env`.
+The root `.env` already has the right URLs (`http://localhost:3002` and `http://localhost:3001`).
+
+## 2. Set up the database
+
+Run these in order against your database (phpMyAdmin SQL tab, or `mysql -h HOST -u USER -p DBNAME < file.sql`):
+
+1. `server/sql/schema.sql` (drops and recreates the tables, so it is safe to rerun)
+2. `server/sql/seed.sql` (the 10 courses and their prerequisites)
+3. `server/sql/migration.sql` (adds the `password_hash` column to `users`, run this once)
+
+Then create the three students. From the `auth-server` folder:
+
+```bash
+npm install
+node util/seed.js
+```
+
+That makes `student1`, `student2` and `student3`, all with the password `password123`.
+Running `migration.sql` a second time gives "Duplicate column name". To start over, rerun
+`schema.sql`, `seed.sql`, `migration.sql` and `seed.js` in that order.
+
+## 3. Start the three servers
+
+Use three terminals.
+
+Terminal 1, auth server:
+
+```bash
+cd auth-server
+npm install
+node server.js
+```
+
+Terminal 2, course API:
 
 ```bash
 cd server
-cp .env.example .env
+npm install
+npm run dev
 ```
 
-Edit `server/.env` with your database host, user, password, and database name.
-
-Run `sql/schema.sql`, then `sql/seed.sql`, against your database (phpMyAdmin SQL tab, or):
-
-```bash
-mysql -h your_db_host -u your_db_user -p your_db_name < sql/schema.sql
-mysql -h your_db_host -u your_db_user -p your_db_name < sql/seed.sql
-```
-
-Then start the API (http://localhost:3000):
+Terminal 3, React app, from the project root:
 
 ```bash
 npm install
 npm run dev
 ```
 
-### 2. Client
+Open http://localhost:5173 and log in as `student1` / `password123`, or click Register to make a new account.
 
-From the project root in a second terminal:
+## Tests
 
-```bash
-cp .env.example .env
-npm install
-npm run dev
-```
+`server/requests.http` (WebStorm HTTP Client) has the ten required cases at the top, in order, then some
+extra checks. Run it top to bottom after step 2. The login requests save the tokens the later requests use.
 
-Open http://localhost:5173.
+## Notes
 
-## API
-
-- `GET /api/courses`, `GET /api/courses/:id`
-- `POST /api/courses`, `PUT /api/courses/:id`, `DELETE /api/courses/:id`
-- `GET /api/completions`, `PUT /api/completions`
-
-The server rejects a completions list that breaks a prerequisite (400). All requests use user id 1 until login is added in M3.
-Tests for every route are in `server/requests.http`. Rerun `schema.sql` and `seed.sql` to reset the database.
+- Courses can be read without logging in. Adding, changing or deleting a course, and reading or saving
+  completions, needs a token. No token gives 401, a bad or expired token gives 403.
+- Tokens last one hour. The token is kept in the browser's localStorage and removed on logout.
+- The `.env` files are not committed.
 
 Joseph Barron, Fall 2026
